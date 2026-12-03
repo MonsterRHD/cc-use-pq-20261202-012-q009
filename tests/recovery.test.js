@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { existsSync, statSync, readFileSync, unlinkSync } from 'node:fs';
 import { randomBytes } from 'node:crypto';
-import { scenario, chain, seal, network, publish } from './support.js';
+import { scenario, chain, seal, network, publish, morningBaseline } from './support.js';
 import * as recovery from '../src/ingest/recovery.js';
 import * as archive from '../src/persistence/archive.js';
 import * as files from '../src/persistence/files.js';
@@ -114,6 +114,7 @@ test('archive is immutable across progression and can be reattested',async t=>{
   f.center.submit(frames[1]);
   f.center.submit(frames[2]);
   seal(f);
+  morningBaseline(f);
   publish(f);
   assert.equal(archive.verify(f.center,location,original).valid,true);
   assert.deepEqual(archive.attest(f.center,location),original);

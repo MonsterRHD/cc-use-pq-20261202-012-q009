@@ -20,6 +20,9 @@ const HELP = `fieldwatch-ledger
   outbox <目录> <配置JSON> append <读数JSON>
   outbox <目录> <配置JSON> report
   outbox <目录> <配置JSON> send <端口> [数量]
+质量基准动作（operate）：
+  register-baseline confirm-baseline suspend-baseline restore-baseline reject-baseline
+  baselines baseline-view baseline-decisions quality-explain
 需要规范 JSON 文件，可使用 API 或 canonical 函数生成。
 `;
 

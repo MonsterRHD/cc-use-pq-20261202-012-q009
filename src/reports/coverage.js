@@ -1,6 +1,9 @@
-import { record, id, integer, fail, digest } from '../contract.js';
+import { record, integer, digest } from '../contract.js';
 import * as plots from '../registry/plots.js';
 import { CHANNELS } from '../registry/schedule.js';
+import * as baselines from '../registry/baselines.js';
+import * as engine from '../registry/baseline-coverage.js';
+import { clipWindows } from '../registry/baseline-coverage.js';
 
 export function scope(db, raw) {
   record(raw, ['plot', 'starts', 'ends']);
@@ -18,17 +21,19 @@ function units(db, cut) {
 }
 
 function summarizeChannel(records, channel, reasons) {
-  const selected = records.filter(one => one.channel === channel);
-  const valid = selected.filter(one => one.quality === 'ok');
+  const selected = records;
+  const valid = selected.filter(one => one.disposition.usable);
   const counts = valid.map(one => one.amount);
   return { channel, accepted: selected.length, valid: valid.length, uncertain: selected.length - valid.length,
     value: reasons.length || !valid.length ? null : {
       min: Math.min(...counts), max: Math.max(...counts), sum: counts.reduce((a, b) => a + b, 0),
       count: counts.length
-    }, reasons };
+    }, reasons,
+    readings: selected.map(one => ({ seq: one.seq, amount: one.amount, selfQuality: one.quality,
+      stamp: one.stamp, status: one.disposition.status, baseline: one.disposition.baseline })) };
 }
 
-export function sourceCoverage(db, entry, cut) {
+export function sourceCoverage(db, entry, cut, coverageMap) {
   const channels = JSON.parse(entry.channels);
   const selected = db.prepare(`
     SELECT o.* FROM observations o WHERE assignment=? AND stamp>=? AND stamp<?
@@ -45,19 +50,32 @@ export function sourceCoverage(db, entry, cut) {
     reasons.push('chain-conflict');
   }
   if (entry.status === 'open') reasons.push('not-sealed');
+  const judged = selected.map(one => ({ ...one,
+    disposition: engine.decideAt(coverageMap, entry.source, one.channel, one.stamp, one.quality) }));
   for (const channel of channels) {
-    if (selected.filter(one => one.channel === channel && one.quality === 'ok').length !== entry.expected) reasons.push('unusable-' + channel);
+    const rows = judged.filter(one => one.channel === channel);
+    const usable = rows.filter(one => one.disposition.usable).length;
+    if (usable !== entry.expected) reasons.push('unusable-' + channel);
+    if (rows.some(one => one.disposition.status === 'baseline-suspended')) reasons.push('baseline-suspended-' + channel);
+    if (rows.some(one => one.disposition.status === 'no-baseline')) reasons.push('baseline-missing-' + channel);
   }
   const evidence = db.prepare("SELECT seq,checksum FROM packets WHERE assignment=? AND state='accepted' ORDER BY seq")
     .all(entry.code);
+  const baselineWindows = channels.map(channel => {
+    const cover = coverageMap.get(entry.source + '/' + channel) ?? { usable: [], suspended: [] };
+    return { channel,
+      usable: clipWindows(cover.usable, cut.starts, cut.ends),
+      suspended: clipWindows(cover.suspended, cut.starts, cut.ends) };
+  });
   return { assignment: entry.code, source: entry.source, epoch: entry.epoch, expected: entry.expected,
     accepted: entry.high, state: entry.status, bounds: { starts: entry.starts, ends: entry.ends }, reasons,
-    channels: channels.map(channel => summarizeChannel(selected, channel, reasons)),
-    evidence, anomalies: unresolved.map(one => ({ ...one })) };
+    channels: channels.map(channel => summarizeChannel(judged.filter(one => one.channel === channel), channel, reasons)),
+    evidence, anomalies: unresolved.map(one => ({ ...one })), baselineWindows };
 }
 
-export function collect(db, cut) {
-  const assignments = units(db, cut).map(entry => sourceCoverage(db, entry, cut));
+export function collect(db, cut, through = null) {
+  const coverageMap = baselines.coverageMap(db, through);
+  const assignments = units(db, cut).map(entry => sourceCoverage(db, entry, cut, coverageMap));
   const metrics = CHANNELS.map(channel => {
     const participating = assignments.flatMap(entry => entry.channels.filter(one => one.channel === channel));
     const usable = participating.length > 0 && participating.every(one => one.value !== null);

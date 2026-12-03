@@ -1,5 +1,7 @@
 import { record, integer, id, page, selectPage, choose } from '../contract.js';
 import * as schedule from '../registry/schedule.js';
+import * as baselines from '../registry/baselines.js';
+import * as engine from '../registry/baseline-coverage.js';
 
 function observationIndex(db,assignment,seq) {
   const rows=db.prepare('SELECT channel,amount,quality,stamp FROM observations WHERE assignment=? AND seq=? ORDER BY channel')
@@ -13,6 +15,7 @@ export function dashboard(db,raw) {
   const {after,limit}=page(raw,180);
   const only=raw.onlyProblems===undefined?false:choose(raw.onlyProblems,[true,false],'仅问题');
   const expected=JSON.parse(assignment.channels);
+  const coverageMap=baselines.coverageMap(db);
   const packets=db.prepare('SELECT seq,state,reason FROM packets WHERE assignment=? ORDER BY seq').all(assignment.code);
   const index=new Map(packets.map(row=>[row.seq,row]));
   const items=[];
@@ -22,10 +25,11 @@ export function dashboard(db,raw) {
     const status=packet?.state??'missing';
     const channels=expected.map(channel=>{
       const item=observed.get(channel);
-      if(status!=='accepted') return {channel,status:'unavailable',value:null};
-      if(!item) return {channel,status:'omitted',value:null};
-      if(item.quality!=='ok') return {channel,status:'uncertain',value:null};
-      return {channel,status:'usable',value:item.amount};
+      if(status!=='accepted') return {channel,status:'unavailable',value:null,qualityStatus:null,baseline:null};
+      if(!item) return {channel,status:'omitted',value:null,qualityStatus:'omitted',baseline:null};
+      const decision=engine.decideAt(coverageMap,assignment.source,channel,item.stamp,item.quality);
+      if(!decision.usable) return {channel,status:'uncertain',value:null,qualityStatus:decision.status,baseline:decision.baseline};
+      return {channel,status:'usable',value:item.amount,qualityStatus:decision.status,baseline:decision.baseline};
     });
     const problems=status!=='accepted'||channels.some(item=>item.status!=='usable');
     if(!only||problems) items.push({seq,status,reason:packet?.reason??null,channels,problems});
@@ -37,19 +41,30 @@ export function dashboard(db,raw) {
 export function overview(db,raw) {
   record(raw,['assignment']);
   const assignment=schedule.lookup(db,raw.assignment);
+  const coverageMap=baselines.coverageMap(db);
   const ranges=db.prepare('SELECT state,count(*) AS count FROM packets WHERE assignment=? GROUP BY state')
     .all(assignment.code);
   const counts=Object.fromEntries(ranges.map(row=>[row.state,row.count]));
+  const accepted=counts.accepted??0;
   const channels=JSON.parse(assignment.channels).map(channel=>{
     const stored=db.prepare(`
-      SELECT count(*) AS total,sum(CASE WHEN quality='ok' THEN 1 ELSE 0 END) AS usable
-      FROM observations WHERE assignment=? AND channel=?
-    `).get(assignment.code,channel);
-    const accepted=counts.accepted??0;
-    return {channel,expected:assignment.expected,usable:stored.usable??0,
-      uncertain:stored.total-(stored.usable??0),omitted:accepted-stored.total,notAccepted:assignment.expected-accepted};
+      SELECT seq,stamp,quality FROM observations WHERE assignment=? AND channel=? ORDER BY seq
+    `).all(assignment.code,channel);
+    let usable=0,uncertain=0,baselineSuspended=0,noBaseline=0;
+    for(const row of stored) {
+      const decision=engine.decideAt(coverageMap,assignment.source,channel,row.stamp,row.quality);
+      if(decision.usable) usable++;
+      else {
+        uncertain++;
+        if(decision.status==='baseline-suspended') baselineSuspended++;
+        if(decision.status==='no-baseline') noBaseline++;
+      }
+    }
+    return {channel,expected:assignment.expected,usable,
+      uncertain,omitted:accepted-stored.length,notAccepted:assignment.expected-accepted,
+      baselineSuspended,noBaseline};
   });
-  return {assignment:assignment.code,expected:assignment.expected,accepted:counts.accepted??0,
+  return {assignment:assignment.code,expected:assignment.expected,accepted,
     waiting:counts.waiting??0,rejected:counts.rejected??0,
     absent:assignment.expected-ranges.reduce((sum,one)=>sum+one.count,0),channels};
 }

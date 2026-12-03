@@ -39,11 +39,17 @@ export function compare(db, raw) {
     fail('scope','报告的观测区间不同');
   }
   if (a.row.revision>=b.row.revision) fail('revision','报告次序不符');
+  const leftEvent=db.prepare("SELECT number FROM journal WHERE kind='report-published' AND subject=?").get(String(a.row.number));
+  const rightEvent=db.prepare("SELECT number FROM journal WHERE kind='report-published' AND subject=?").get(String(b.row.number));
+  const qualityDecisions=db.prepare(`
+    SELECT number,at,details FROM journal WHERE kind='baseline-decided' AND number>? AND number<=? ORDER BY number
+  `).all(leftEvent.number,rightEvent.number).map(row=>({number:row.number,at:row.at,...JSON.parse(row.details)}));
   return {
     scope:a.summary.scope,
     left:{number:a.row.number,status:a.row.status,checksum:a.row.checksum},
     right:{number:b.row.number,status:b.row.status,checksum:b.row.checksum},
     assignments:changes(a.summary,b.summary),
+    qualityDecisions,
     metrics:a.summary.metrics.map(original=>{
       const current=b.summary.metrics.find(one=>one.channel===original.channel);
       return {channel:original.channel,before:original.value,after:current?.value??null};

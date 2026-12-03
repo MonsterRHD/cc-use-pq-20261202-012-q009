@@ -38,6 +38,10 @@ export function publish(fixture,scope=fixture.scope(), prior) {
   return fixture.apply('publish-report',request);
 }
 
+export function morningBaseline(fixture,code='bench-morning') {
+  return fixture.baseline(code);
+}
+
 export async function network(fixture,t) {
   const server=createServer(fixture.center);
   const port=await listen(server);

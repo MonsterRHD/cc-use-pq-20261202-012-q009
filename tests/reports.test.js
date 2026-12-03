@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { scenario, chain, seal, publish } from './support.js';
+import { scenario, chain, seal, publish, morningBaseline } from './support.js';
 import { digest } from '../src/contract.js';
 import { ZERO } from '../src/persistence/journal.js';
 import { verifyBundle } from '../src/reports/bundle.js';
@@ -20,6 +20,7 @@ test('complete data stays unavailable until grace has ended',t=>{
   assert.throws(()=>f.apply('publish-report',{...f.scope(),expectChecksum:early.checksum}),code('coverage'));
   seal(f);
   assert.throws(()=>f.apply('publish-report',{...f.scope(),expectChecksum:early.checksum}),code('stale'));
+  morningBaseline(f);
   const final=f.apply('preview',f.scope());
   assert.equal(final.summary.state,'complete');
   assert.deepEqual(final.summary.metrics.find(one=>one.channel==='air-index').value,
@@ -65,15 +66,17 @@ test('missing and uncertain readings are distinct from a missing packet',t=>{
   const c=f.frame(3,digest(b));
   for(const packet of [a,b,c]) f.center.submit(packet);
   seal(f);
+  morningBaseline(f);
   const report=f.apply('quality-overview',{assignment:'morning'});
   assert.equal(report.accepted,3);
   assert.equal(report.absent,0);
-  assert.deepEqual(report.channels.map(row=>[row.channel,row.usable,row.uncertain,row.omitted,row.notAccepted]),
-    [['air-index',2,1,0,0],['soil-index',2,0,1,0]]);
+  assert.deepEqual(report.channels.map(row=>[row.channel,row.usable,row.uncertain,row.omitted,row.notAccepted,row.baselineSuspended,row.noBaseline]),
+    [['air-index',2,1,0,0,0,0],['soil-index',2,0,1,0,0,0]]);
   const view=f.apply('quality',{assignment:'morning',onlyProblems:true,limit:1});
   assert.equal(view.items.length,1);
   assert.equal(view.items[0].seq,2);
   assert.deepEqual(view.items[0].channels.map(row=>row.status),['uncertain','omitted']);
+  assert.equal(view.items[0].channels[0].qualityStatus,'self-uncertain');
   const summary=f.apply('preview',f.scope()).summary;
   assert.equal(summary.state,'incomplete');
   assert.equal(summary.assignments[0].accepted,3);
@@ -106,6 +109,7 @@ test('scope that cuts through a scheduled window is explicitly incomplete',t=>{
   f.center.submit(a);
   f.center.submit(b);
   seal(f);
+  morningBaseline(f);
   const partial=f.apply('preview',f.scope(3000020,3000060)).summary;
   assert.equal(partial.state,'incomplete');
   assert.ok(partial.assignments[0].reasons.includes('partial-assignment'));
@@ -120,6 +124,7 @@ test('public bundle contains only bounded report and source evidence, no signing
   f.center.submit(b);
   f.center.submit(a);
   seal(f);
+  morningBaseline(f);
   const report=publish(f);
   const bundle=f.apply('report-bundle',{report:report.number});
   const pub=f.apply('receipt-key').publicKey;
@@ -148,6 +153,7 @@ test('historical report can be independently recalculated after registry expands
   const f=scenario(t,2);
   for(const packet of chain(f,2)) f.center.submit(packet);
   seal(f);
+  morningBaseline(f);
   const row=publish(f);
   const proof=f.apply('report-proof',{report:row.number});
   f.add('next');
@@ -168,6 +174,7 @@ test('audited snapshot cannot silently accept changed materialized observations'
   const f=scenario(t,1);
   f.center.submit(f.frame(1));
   seal(f);
+  morningBaseline(f);
   const row=publish(f);
   f.center.store.transaction(db=>{
     db.prepare("UPDATE observations SET amount=111 WHERE channel='air-index'").run();

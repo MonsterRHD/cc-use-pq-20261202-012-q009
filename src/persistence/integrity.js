@@ -138,6 +138,52 @@ function anomalyEvidence(db, events) {
   return findings;
 }
 
+function baselines(db, events) {
+  const findings = [];
+  for (const row of db.prepare('SELECT * FROM quality_baselines ORDER BY code').all()) {
+    const history = events.get(row.code) ?? [];
+    const registered = one(history, 'baseline-registered');
+    const decisions = history.filter(entry => entry.kind === 'baseline-decided');
+    if (!registered || registered.at !== row.opened ||
+        !equal({ source: registered.details.source, starts: registered.details.starts, ends: registered.details.ends,
+          channels: registered.details.channels, evidence: registered.details.evidence, commitment: registered.details.commitment },
+        { source: row.source, starts: row.starts, ends: row.ends, channels: JSON.parse(row.channels),
+          evidence: row.evidence, commitment: row.commitment })) {
+      findings.push(issue('baseline', row.code, 'registration'));
+      continue;
+    }
+    const last = decisions.at(-1);
+    const state = !last ? 'registered' :
+      last.details.decision === 'reject' ? 'rejected' :
+      last.details.decision === 'suspend' ? 'suspended' : 'confirmed';
+    if (state !== row.state || (last?.at ?? null) !== row.decided || (last?.details.note ?? null) !== row.note) {
+      findings.push(issue('baseline', row.code, 'state'));
+    }
+    const stored = db.prepare('SELECT * FROM baseline_decisions WHERE baseline=? ORDER BY number').all(row.code);
+    if (stored.length !== decisions.length) {
+      findings.push(issue('baseline', row.code, 'decision-count'));
+      continue;
+    }
+    stored.forEach((entry, index) => {
+      const journalRow = decisions[index];
+      const fact = journalRow?.details;
+      if (!fact || entry.number !== fact.number || entry.at !== journalRow.at ||
+          entry.decision !== fact.decision || entry.starts !== fact.starts || entry.ends !== fact.ends ||
+          !equal(JSON.parse(entry.channels), fact.channels) || entry.note !== fact.note || entry.checksum !== fact.checksum) {
+        findings.push(issue('baseline-decision', String(entry.number), 'evidence'));
+      }
+    });
+  }
+  for (const [, history] of events) {
+    for (const entry of history.filter(one => one.kind === 'baseline-registered')) {
+      if (!db.prepare('SELECT 1 FROM quality_baselines WHERE code=?').get(entry.details.baseline)) {
+        findings.push(issue('baseline', entry.details.baseline, 'missing-record'));
+      }
+    }
+  }
+  return findings;
+}
+
 function reports(db, events) {
   const result = [];
   for (const row of db.prepare('SELECT * FROM reports').all()) {
@@ -181,12 +227,12 @@ export function inspect(db, journal) {
       for (const row of db.prepare('SELECT * FROM lanes').all()) {
         findings.push(...stream(db, row, events.get(row.assignment) ?? []));
       }
-      findings.push(...anomalyEvidence(db, events), ...reports(db, events), ...reconstruction.compare(db,events), ...receipts.audit(db,events,journal));
+      findings.push(...anomalyEvidence(db, events), ...baselines(db, events), ...reports(db, events), ...reconstruction.compare(db,events), ...receipts.audit(db,events,journal));
     } catch {
       findings.push(issue('storage', 'internal', 'malformed'));
     }
   }
-  const counts = Object.fromEntries(['plots','sources','assignments','packets','observations','anomalies','reports','receipts']
+  const counts = Object.fromEntries(['plots','sources','assignments','packets','observations','anomalies','reports','receipts','quality_baselines','baseline_decisions']
     .map(table => [table, db.prepare('SELECT count(*) AS value FROM '+table).get().value]));
   return { ok: sqlite && references && chain.ok && !findings.length, sqlite, references, chain, findings: findings.slice(0,100), counts };
 }

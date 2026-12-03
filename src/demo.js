@@ -50,8 +50,32 @@ export class Fixture {
     return envelope(this.keys[source],value);
   }
 
+  stampedChain(count, stamps, change={}) {
+    const frames=[];
+    for(let i=1;i<=count;i++) {
+      const frame=this.frame(i,frames.length?digest(frames.at(-1)):ZERO,{...change,stamp:stamps[i-1]});
+      frames.push(frame);
+    }
+    return frames;
+  }
+
   scope(starts=3000000,ends=3000060,plot='north') {
     return {plot,starts,ends};
+  }
+
+  baseline(code='bench-morning',change={}) {
+    const scope=change.scope ?? {starts:3000000,ends:3000060};
+    this.apply('register-baseline',{baseline:code,source:'station',...scope,
+      channels:change.channels ?? ['air-index','soil-index'],
+      evidence:randomBytes(32).toString('hex'),note:'值班员登记可复核质量基准'});
+    return this.apply('confirm-baseline',{baseline:code,...scope,
+      channels:change.channels ?? ['air-index','soil-index'],note:'独立确认基准适用范围'});
+  }
+
+  baselineFor(source,code,starts,ends,channels) {
+    this.apply('register-baseline',{baseline:code,source,starts,ends,channels,
+      evidence:randomBytes(32).toString('hex'),note:'值班员登记可复核质量基准'});
+    return this.apply('confirm-baseline',{baseline:code,starts,ends,channels,note:'独立确认基准适用范围'});
   }
 
   outbox(folder='outbox',source='station',assignment='morning',epoch=1) {
@@ -84,9 +108,18 @@ export async function demo() {
     ensure(repeated.value.duplicate && repeated.value.high===3,'恢复后没有补齐');
     fixture.at+=181;
     fixture.apply('sweep',{});
+    fixture.baseline();
     const ready=fixture.apply('preview',fixture.scope());
     ensure(ready.summary.state==='complete','完整证据未就绪');
     const published=fixture.apply('publish-report',{...fixture.scope(),expectChecksum:ready.checksum});
+    // 暂停一份基准后，已接收观测保留，但报告预览按质量判断变为不完整
+    fixture.apply('suspend-baseline',{baseline:'bench-morning',starts:3000000,ends:3000060,
+      channels:['air-index'],note:'演示：空气指数基准暂停复核'});
+    const suspended=fixture.apply('quality-explain',{assignment:'morning'});
+    ensure(suspended.items.some(one=>one.status==='baseline-suspended'&&one.reception.state==='accepted'),
+      '基准暂停未与通信接收区分');
+    fixture.apply('restore-baseline',{baseline:'bench-morning',starts:3000000,ends:3000060,
+      channels:['air-index'],note:'演示：复核后恢复批准范围'});
     const proof=fixture.apply('report-proof',{report:published.number});
     ensure(fixture.apply('verify-report',proof).valid,'报告签章不能核对');
     const audit=fixture.apply('inspect');

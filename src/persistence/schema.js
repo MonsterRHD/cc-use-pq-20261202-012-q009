@@ -48,6 +48,19 @@ CREATE TABLE anomalies (
   note TEXT, resolved INTEGER,
   UNIQUE(assignment,seq,reason,digest)
 );
+CREATE TABLE quality_baselines (
+  code TEXT PRIMARY KEY, source TEXT NOT NULL REFERENCES sources(code),
+  starts INTEGER NOT NULL, ends INTEGER NOT NULL, channels TEXT NOT NULL,
+  evidence TEXT NOT NULL, commitment TEXT NOT NULL,
+  state TEXT NOT NULL DEFAULT 'registered',
+  opened INTEGER NOT NULL, decided INTEGER, note TEXT
+);
+CREATE TABLE baseline_decisions (
+  number INTEGER PRIMARY KEY, baseline TEXT NOT NULL REFERENCES quality_baselines(code),
+  decision TEXT NOT NULL, at INTEGER NOT NULL,
+  starts INTEGER NOT NULL, ends INTEGER NOT NULL, channels TEXT NOT NULL,
+  note TEXT NOT NULL, checksum TEXT NOT NULL
+);
 CREATE TABLE reports (
   number INTEGER PRIMARY KEY, plot TEXT NOT NULL REFERENCES plots(code), starts INTEGER NOT NULL,
   ends INTEGER NOT NULL, revision INTEGER NOT NULL, summary TEXT NOT NULL, checksum TEXT NOT NULL,
@@ -64,4 +77,6 @@ CREATE INDEX source_epoch ON assignments(source,epoch,starts);
 CREATE INDEX observation_time ON observations(assignment,stamp);
 CREATE INDEX report_plot ON reports(plot,starts,ends,revision);
 CREATE INDEX anomaly_state ON anomalies(state,number);
+CREATE INDEX baseline_source ON quality_baselines(source,starts,ends);
+CREATE INDEX baseline_decision ON baseline_decisions(baseline,number);
 `;

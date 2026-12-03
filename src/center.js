@@ -6,6 +6,7 @@ import * as bundle from './reports/bundle.js';
 import * as plots from './registry/plots.js';
 import * as sources from './registry/sources.js';
 import * as schedule from './registry/schedule.js';
+import * as baselines from './registry/baselines.js';
 import * as intake from './ingest/intake.js';
 import { receiptPublic } from './ingest/wire.js';
 import * as queue from './ingest/queue.js';
@@ -24,12 +25,16 @@ const MUTATE = {
   'add-plot': plots.create, 'close-plot': plots.close, 'add-source': sources.add,
   'rotate-source': sources.rotate, 'retire-source': sources.retire,
   'open-assignment': schedule.open, 'cancel-assignment': schedule.cancel, 'review-anomaly': anomalies.conclude,
+  'register-baseline': baselines.register, 'confirm-baseline': baselines.confirm,
+  'suspend-baseline': baselines.suspend, 'restore-baseline': baselines.restore, 'reject-baseline': baselines.reject,
   'publish-report': publication.create, 'withdraw-report': publication.withdraw,
 };
 const LOOKUP = {
   plots: plots.list, sources: sources.list, assignments: schedule.list, lane: queue.status,
   packets: queue.history, anomalies: anomalies.list, observations: query.series,
   quality:quality.dashboard,'quality-overview':quality.overview,preview: coverage.preview, reports: publication.list, report: publication.view,
+  baselines:baselines.list,'baseline-view':baselines.view,'baseline-decisions':baselines.decisions,
+  'quality-explain':baselines.explain,
   receipts:receipts.list,'source-timeline':sourceReview.timeline,'evidence-index':diagnosis.evidenceIndex,'compare-reports':comparison.compare,'report-source':comparison.sourceProof,
 };
 
